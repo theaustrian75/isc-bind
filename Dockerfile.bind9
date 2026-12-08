@@ -22,8 +22,8 @@ ENV BIND_UID="${BIND_UID}" \
     SKIP_CONFIG_TEST=false \
     BIND_CONFIG=/etc/bind/named.conf
 
-# shadow >= 4.19 rejects usermod -u when that number is already a UID or a GID.
-# Alpine's users group is 100, so rewrite passwd instead of calling usermod.
+# busybox post-upgrade creates an unused klogd account at the first system
+# UID/GID (100/101), which crowds out the service account.
 RUN apk upgrade --no-cache \
     && apk add --no-cache \
         bind \
@@ -34,18 +34,17 @@ RUN apk upgrade --no-cache \
         tzdata \
         util-linux \
     && apk add --no-cache --virtual .account-tools shadow \
+    && if awk -F: '$1 == "klogd"' /etc/passwd | grep -q klogd; then \
+         deluser klogd; \
+       fi \
+    && if awk -F: '$1 == "klogd"' /etc/group | grep -q klogd; then \
+         delgroup klogd; \
+       fi \
     && if ! awk -F: -v gid="${BIND_GID}" '$3 == gid { found = 1 } END { exit !found }' /etc/group; then \
          groupmod -g "${BIND_GID}" named; \
        fi \
     && if [ "$(id -u named)" != "${BIND_UID}" ]; then \
-         if awk -F: -v uid="${BIND_UID}" '$3 == uid { found = 1 } END { exit !found }' /etc/passwd; then \
-           echo "UID ${BIND_UID} is already assigned" >&2; \
-           awk -F: -v uid="${BIND_UID}" '$3 == uid { print "owner " $0 }' /etc/passwd >&2; \
-           awk -F: '$1 == "named" { print "named " $0 }' /etc/passwd >&2; \
-           exit 1; \
-         fi; \
-         awk -F: -v user="named" -v uid="${BIND_UID}" 'BEGIN { OFS = ":" } $1 == user { $3 = uid } { print }' /etc/passwd > /tmp/passwd; \
-         cat /tmp/passwd > /etc/passwd; \
+         usermod -u "${BIND_UID}" named; \
        fi \
     && if [ "$(id -g named)" != "${BIND_GID}" ]; then \
          usermod -g "${BIND_GID}" named; \
